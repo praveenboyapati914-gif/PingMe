@@ -1,4 +1,6 @@
+
 package com.example.pingme.ui.screens
+
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.text.format.DateFormat
@@ -18,21 +20,22 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.pingme.ui.theme.PingMeTheme
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-import androidx.compose.ui.tooling.preview.Preview
-import com.example.pingme.ui.theme.PingMeTheme
-
-
+// App colours
 private val PingBlue = Color(0xFF2448BE)
 private val PingPurple = Color(0xFF7937D5)
 private val PageBackground = Color(0xFFF5F7FF)
 
+// Event model
 private data class PingMeEvent(
     val id: Int,
     val title: String,
@@ -41,8 +44,11 @@ private data class PingMeEvent(
 )
 
 @Composable
-fun HomeScreen() {
+fun HomeScreen(
+    onLogout: () -> Unit = {}
+) {
 
+    // Temporary event storage
     val events = remember {
         mutableStateListOf<PingMeEvent>()
     }
@@ -67,7 +73,7 @@ fun HomeScreen() {
         it.id == selectedEventId
     }
 
-    // Show event details when an event is selected
+    // Show selected event details
     if (selectedEvent != null) {
 
         EventDetailsScreen(
@@ -128,13 +134,31 @@ fun HomeScreen() {
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
 
+                // Header with Logout
                 item {
-                    Text(
-                        text = "PingMe",
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = PingBlue
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+
+                        Text(
+                            text = "PingMe",
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = PingBlue
+                        )
+
+                        TextButton(
+                            onClick = onLogout
+                        ) {
+                            Text(
+                                text = "Logout",
+                                color = Color(0xFFD32F2F),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
 
                 // Welcome banner
@@ -170,15 +194,13 @@ fun HomeScreen() {
                             Text(
                                 text = "Keep all your important events in one place.",
                                 fontSize = 14.sp,
-                                color = Color.White.copy(
-                                    alpha = 0.9f
-                                )
+                                color = Color.White.copy(alpha = 0.9f)
                             )
                         }
                     }
                 }
 
-                // Event section
+                // My Events heading
                 item {
 
                     Spacer(
@@ -206,7 +228,7 @@ fun HomeScreen() {
                     }
                 }
 
-                // Empty event list
+                // Empty events screen
                 if (events.isEmpty()) {
 
                     item {
@@ -249,6 +271,7 @@ fun HomeScreen() {
 
                 } else {
 
+                    // Display events
                     items(
                         items = events.sortedBy {
                             it.eventTime
@@ -275,7 +298,7 @@ fun HomeScreen() {
         }
     }
 
-    // Add event dialog
+    // Add Event Dialog
     if (showAddDialog) {
 
         EventFormDialog(
@@ -301,7 +324,7 @@ fun HomeScreen() {
         )
     }
 
-    // Edit event dialog
+    // Edit Event Dialog
     val editingEvent = events.find {
         it.id == editingEventId
     }
@@ -336,7 +359,7 @@ fun HomeScreen() {
     }
 }
 
-// Event card on Home screen
+// Event Card
 @Composable
 private fun EventCard(
     event: PingMeEvent,
@@ -426,7 +449,7 @@ private fun EventCard(
     }
 }
 
-// Shared form for adding and editing events
+// Add/Edit Event Form
 @Composable
 private fun EventFormDialog(
     initialEvent: PingMeEvent?,
@@ -490,6 +513,7 @@ private fun EventFormDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
 
+                // Event title
                 OutlinedTextField(
                     value = title,
 
@@ -510,6 +534,7 @@ private fun EventFormDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                // Notes
                 OutlinedTextField(
                     value = notes,
 
@@ -540,7 +565,7 @@ private fun EventFormDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
 
-                    // Date picker
+                    // Date Picker
                     OutlinedButton(
                         onClick = {
 
@@ -553,12 +578,15 @@ private fun EventFormDialog(
 
                                 { _, year, month, day ->
 
-                                    val updated = Calendar.getInstance().apply {
-                                        timeInMillis = selectedTime
-                                        set(year, month, day)
-                                    }
+                                    val updated =
+                                        Calendar.getInstance().apply {
+                                            timeInMillis = selectedTime
+                                            set(year, month, day)
+                                        }
 
-                                    selectedTime = updated.timeInMillis
+                                    selectedTime =
+                                        updated.timeInMillis
+
                                     errorMessage = ""
                                 },
 
@@ -571,34 +599,41 @@ private fun EventFormDialog(
                         Text("Choose Date")
                     }
 
-                    // Time picker
+                    // Time Picker
                     OutlinedButton(
                         onClick = {
 
-                            val calendar = Calendar.getInstance().apply {
-                                timeInMillis = selectedTime
-                            }
+                            val calendar =
+                                Calendar.getInstance().apply {
+                                    timeInMillis = selectedTime
+                                }
 
                             TimePickerDialog(
                                 context,
 
                                 { _, hour, minute ->
 
-                                    val updated = Calendar.getInstance().apply {
-                                        timeInMillis = selectedTime
-                                        set(
-                                            Calendar.HOUR_OF_DAY,
-                                            hour
-                                        )
-                                        set(
-                                            Calendar.MINUTE,
-                                            minute
-                                        )
-                                        set(Calendar.SECOND, 0)
-                                        set(Calendar.MILLISECOND, 0)
-                                    }
+                                    val updated =
+                                        Calendar.getInstance().apply {
+                                            timeInMillis = selectedTime
 
-                                    selectedTime = updated.timeInMillis
+                                            set(
+                                                Calendar.HOUR_OF_DAY,
+                                                hour
+                                            )
+
+                                            set(
+                                                Calendar.MINUTE,
+                                                minute
+                                            )
+
+                                            set(Calendar.SECOND, 0)
+                                            set(Calendar.MILLISECOND, 0)
+                                        }
+
+                                    selectedTime =
+                                        updated.timeInMillis
+
                                     errorMessage = ""
                                 },
 
@@ -673,7 +708,7 @@ private fun EventFormDialog(
     )
 }
 
-// Date and time formatter
+// Format date and time
 private fun formatEventTime(
     timeMillis: Long
 ): String {
@@ -684,8 +719,7 @@ private fun formatEventTime(
     ).format(Date(timeMillis))
 }
 
-
-// Android Studio Home Screen Preview
+// Jetpack Compose Preview
 @Preview(
     name = "PingMe Home Screen",
     showBackground = true,
@@ -693,8 +727,8 @@ private fun formatEventTime(
 )
 @Composable
 fun HomeScreenPreview() {
+
     PingMeTheme {
         HomeScreen()
     }
 }
-
