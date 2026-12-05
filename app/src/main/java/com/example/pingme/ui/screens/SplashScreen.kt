@@ -15,12 +15,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.pingme.ui.theme.PingMeTheme
 import kotlinx.coroutines.launch
 
 @Composable
-fun SplashScreen() {
+fun SplashScreen(
+    animate: Boolean = true
+) {
 
     // Blue, purple and cyan gradient
     val gradient = Brush.linearGradient(
@@ -33,22 +37,33 @@ fun SplashScreen() {
     )
 
     // Animation values
-    val scale = remember { Animatable(0.3f) }
-    val alpha = remember { Animatable(0f) }
+    val scale = remember(animate) {
+        Animatable(if (animate) 0.3f else 1f)
+    }
 
-    LaunchedEffect(Unit) {
-        launch {
-            scale.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 1100)
-            )
-        }
+    val alpha = remember(animate) {
+        Animatable(if (animate) 0f else 1f)
+    }
 
-        launch {
-            alpha.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 900)
-            )
+    LaunchedEffect(animate) {
+        if (animate) {
+            launch {
+                scale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = 1100
+                    )
+                )
+            }
+
+            launch {
+                alpha.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = 900
+                    )
+                )
+            }
         }
     }
 
@@ -76,7 +91,9 @@ fun SplashScreen() {
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(
+                modifier = Modifier.height(12.dp)
+            )
 
             Text(
                 text = "Never Miss a Moment",
@@ -87,5 +104,18 @@ fun SplashScreen() {
                 textAlign = TextAlign.Center
             )
         }
+    }
+}
+
+// Android Studio Preview
+@Preview(
+    name = "PingMe Splash Screen",
+    showBackground = true,
+    showSystemUi = true
+)
+@Composable
+fun SplashScreenPreview() {
+    PingMeTheme {
+        SplashScreen(animate = false)
     }
 }

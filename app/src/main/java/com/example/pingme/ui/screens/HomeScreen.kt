@@ -1,6 +1,4 @@
-
 package com.example.pingme.ui.screens
-
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.text.format.DateFormat
@@ -26,6 +24,10 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+import androidx.compose.ui.tooling.preview.Preview
+import com.example.pingme.ui.theme.PingMeTheme
+
 
 private val PingBlue = Color(0xFF2448BE)
 private val PingPurple = Color(0xFF7937D5)
@@ -681,3 +683,18 @@ private fun formatEventTime(
         Locale.getDefault()
     ).format(Date(timeMillis))
 }
+
+
+// Android Studio Home Screen Preview
+@Preview(
+    name = "PingMe Home Screen",
+    showBackground = true,
+    showSystemUi = true
+)
+@Composable
+fun HomeScreenPreview() {
+    PingMeTheme {
+        HomeScreen()
+    }
+}
+
