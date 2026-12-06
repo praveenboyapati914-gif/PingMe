@@ -1,3 +1,4 @@
+
 package com.example.pingme.ui.screens
 
 import android.util.Patterns
@@ -22,11 +23,14 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.pingme.ui.theme.PingMeTheme
+import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
+import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 
 private val RegisterBlue = Color(0xFF2448BE)
 private val RegisterPurple = Color(0xFF7937D5)
+private val RegisterBackground = Color(0xFFF5F7FF)
 
 @Composable
 fun RegisterScreen(
@@ -34,15 +38,16 @@ fun RegisterScreen(
     onLoginClick: () -> Unit = {}
 ) {
 
+    // Registration form state
     var email by rememberSaveable {
         mutableStateOf("")
     }
 
-    var password by rememberSaveable {
+    var password by remember {
         mutableStateOf("")
     }
 
-    var confirmPassword by rememberSaveable {
+    var confirmPassword by remember {
         mutableStateOf("")
     }
 
@@ -65,7 +70,7 @@ fun RegisterScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF5F7FF))
+            .background(RegisterBackground)
             .verticalScroll(rememberScrollState())
     ) {
 
@@ -97,7 +102,9 @@ fun RegisterScreen(
                     color = Color.White
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(
+                    modifier = Modifier.height(10.dp)
+                )
 
                 Text(
                     text = "Never Miss a Moment",
@@ -144,6 +151,7 @@ fun RegisterScreen(
                     Text("Enter your email")
                 },
                 singleLine = true,
+                enabled = !isLoading,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Email
                 ),
@@ -151,7 +159,7 @@ fun RegisterScreen(
                 shape = RoundedCornerShape(12.dp)
             )
 
-            // Password
+            // Password Field
             OutlinedTextField(
                 value = password,
                 onValueChange = {
@@ -165,6 +173,7 @@ fun RegisterScreen(
                     Text("Minimum 6 characters")
                 },
                 singleLine = true,
+                enabled = !isLoading,
                 visualTransformation = if (showPassword) {
                     VisualTransformation.None
                 } else {
@@ -177,7 +186,11 @@ fun RegisterScreen(
                         }
                     ) {
                         Text(
-                            text = if (showPassword) "Hide" else "Show",
+                            text = if (showPassword) {
+                                "Hide"
+                            } else {
+                                "Show"
+                            },
                             color = RegisterBlue
                         )
                     }
@@ -189,7 +202,7 @@ fun RegisterScreen(
                 shape = RoundedCornerShape(12.dp)
             )
 
-            // Confirm Password
+            // Confirm Password Field
             OutlinedTextField(
                 value = confirmPassword,
                 onValueChange = {
@@ -203,6 +216,7 @@ fun RegisterScreen(
                     Text("Re-enter your password")
                 },
                 singleLine = true,
+                enabled = !isLoading,
                 visualTransformation = if (showConfirmPassword) {
                     VisualTransformation.None
                 } else {
@@ -215,7 +229,11 @@ fun RegisterScreen(
                         }
                     ) {
                         Text(
-                            text = if (showConfirmPassword) "Hide" else "Show",
+                            text = if (showConfirmPassword) {
+                                "Hide"
+                            } else {
+                                "Show"
+                            },
                             color = RegisterBlue
                         )
                     }
@@ -227,7 +245,7 @@ fun RegisterScreen(
                 shape = RoundedCornerShape(12.dp)
             )
 
-            // Error Message
+            // Validation and Firebase errors
             if (errorMessage.isNotEmpty()) {
                 Text(
                     text = errorMessage,
@@ -238,7 +256,7 @@ fun RegisterScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Register Button
+            // Firebase Register Button
             Button(
                 onClick = {
 
@@ -258,9 +276,19 @@ fun RegisterScreen(
                                 "Please enter a valid email address."
                         }
 
+                        password.isEmpty() -> {
+                            errorMessage =
+                                "Please enter a password."
+                        }
+
                         password.length < 6 -> {
                             errorMessage =
                                 "Password must contain at least 6 characters."
+                        }
+
+                        confirmPassword.isEmpty() -> {
+                            errorMessage =
+                                "Please confirm your password."
                         }
 
                         password != confirmPassword -> {
@@ -273,32 +301,46 @@ fun RegisterScreen(
                             isLoading = true
                             errorMessage = ""
 
-                            FirebaseAuth.getInstance()
-                                .createUserWithEmailAndPassword(
-                                    trimmedEmail,
-                                    password
-                                )
-                                .addOnCompleteListener { task ->
+                            // Firebase Authentication
+                            val auth = FirebaseAuth.getInstance()
 
-                                    isLoading = false
+                            auth.createUserWithEmailAndPassword(
+                                trimmedEmail,
+                                password
+                            ).addOnCompleteListener { task ->
 
-                                    if (task.isSuccessful) {
+                                isLoading = false
 
-                                        onRegisterSuccess()
+                                if (
+                                    task.isSuccessful &&
+                                    auth.currentUser != null
+                                ) {
 
-                                    } else {
+                                    // Clear passwords
+                                    password = ""
+                                    confirmPassword = ""
 
-                                        errorMessage =
-                                            when (task.exception) {
+                                    // Open Home Screen
+                                    onRegisterSuccess()
 
-                                                is FirebaseAuthUserCollisionException ->
-                                                    "This email is already registered."
+                                } else {
 
-                                                else ->
-                                                    "Registration failed. Please try again."
-                                            }
+                                    errorMessage = when (task.exception) {
+
+                                        is FirebaseAuthUserCollisionException ->
+                                            "This email is already registered. Please log in."
+
+                                        is FirebaseAuthWeakPasswordException ->
+                                            "Password is too weak. Please choose a stronger password."
+
+                                        is FirebaseNetworkException ->
+                                            "Network error. Check your internet connection."
+
+                                        else ->
+                                            "Registration failed. Please try again."
                                     }
                                 }
+                            }
                         }
                     }
                 },
@@ -345,7 +387,8 @@ fun RegisterScreen(
                 )
 
                 TextButton(
-                    onClick = onLoginClick
+                    onClick = onLoginClick,
+                    enabled = !isLoading
                 ) {
 
                     Text(
@@ -359,7 +402,7 @@ fun RegisterScreen(
     }
 }
 
-// Android Studio Preview
+// Jetpack Compose Preview
 @Preview(
     name = "PingMe Register Screen",
     showBackground = true,

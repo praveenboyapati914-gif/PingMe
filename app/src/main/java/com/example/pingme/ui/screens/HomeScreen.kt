@@ -19,12 +19,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.pingme.ui.theme.PingMeTheme
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -35,9 +38,9 @@ private val PingBlue = Color(0xFF2448BE)
 private val PingPurple = Color(0xFF7937D5)
 private val PageBackground = Color(0xFFF5F7FF)
 
-// Event model
+// Firestore event model
 private data class PingMeEvent(
-    val id: Int,
+    val id: String,
     val title: String,
     val notes: String,
     val eventTime: Long
@@ -48,32 +51,192 @@ fun HomeScreen(
     onLogout: () -> Unit = {}
 ) {
 
-    // Temporary event storage
-    val events = remember {
-        mutableStateListOf<PingMeEvent>()
+    // Prevent Firebase access during Compose Preview
+    val isPreview = LocalInspectionMode.current
+
+    val userId = if (isPreview) {
+        null
+    } else {
+        FirebaseAuth.getInstance().currentUser?.uid
     }
 
-    var nextEventId by remember {
-        mutableIntStateOf(1)
+    // Each user has their own events collection
+    val eventsCollection = remember(userId) {
+        if (userId != null) {
+            FirebaseFirestore.getInstance()
+                .collection("users")
+                .document(userId)
+                .collection("events")
+        } else {
+            null
+        }
+    }
+
+    // Event list, including sample data for Preview
+    val events = remember(userId, isPreview) {
+        mutableStateListOf<PingMeEvent>().apply {
+            if (isPreview) {
+                val tomorrow = Calendar.getInstance().apply {
+                    add(Calendar.DAY_OF_MONTH, 1)
+                    set(Calendar.HOUR_OF_DAY, 14)
+                    set(Calendar.MINUTE, 0)
+                }.timeInMillis
+
+                add(
+                    PingMeEvent(
+                        id = "preview-1",
+                        title = "Assignment Submission",
+                        notes = "Submit the mobile app assignment.",
+                        eventTime = tomorrow
+                    )
+                )
+
+                add(
+                    PingMeEvent(
+                        id = "preview-2",
+                        title = "Project Meeting",
+                        notes = "Discuss project progress.",
+                        eventTime = tomorrow + 86400000L
+                    )
+                )
+            }
+        }
+    }
+
+    var isLoading by remember(userId, isPreview) {
+        mutableStateOf(!isPreview && userId != null)
+    }
+
+    var loadError by remember(userId) {
+        mutableStateOf<String?>(null)
+    }
+
+    var actionError by remember {
+        mutableStateOf<String?>(null)
+    }
+
+    var isSaving by remember {
+        mutableStateOf(false)
+    }
+
+    var formError by remember {
+        mutableStateOf("")
     }
 
     var selectedEventId by remember {
-        mutableStateOf<Int?>(null)
+        mutableStateOf<String?>(null)
+    }
+
+    var editingEventId by remember {
+        mutableStateOf<String?>(null)
+    }
+
+    var pendingDeleteId by remember {
+        mutableStateOf<String?>(null)
     }
 
     var showAddDialog by remember {
         mutableStateOf(false)
     }
 
-    var editingEventId by remember {
-        mutableStateOf<Int?>(null)
+    // Listen for Firestore changes in real time
+    DisposableEffect(eventsCollection) {
+
+        val registration = eventsCollection
+            ?.addSnapshotListener { snapshot, error ->
+
+                if (error != null) {
+                    loadError = error.localizedMessage
+                        ?: "Unable to load events."
+                    isLoading = false
+
+                } else if (snapshot != null) {
+
+                    val loadedEvents = snapshot.documents.mapNotNull { doc ->
+
+                        val eventTime = doc.getLong("eventTime")
+                            ?: return@mapNotNull null
+
+                        PingMeEvent(
+                            id = doc.id,
+                            title = doc.getString("title").orEmpty(),
+                            notes = doc.getString("notes").orEmpty(),
+                            eventTime = eventTime
+                        )
+                    }
+
+                    events.clear()
+                    events.addAll(loadedEvents)
+
+                    loadError = null
+                    isLoading = false
+                }
+            }
+
+        onDispose {
+            registration?.remove()
+        }
+    }
+
+    fun closeEventForm() {
+        showAddDialog = false
+        editingEventId = null
+        formError = ""
+    }
+
+    // Delete an event from Firestore
+    fun deleteEvent(
+        eventId: String,
+        onDeleted: () -> Unit
+    ) {
+        if (isPreview) {
+            events.removeAll { it.id == eventId }
+            onDeleted()
+        } else {
+            val collection = eventsCollection
+
+            if (collection == null) {
+                actionError = "You must be logged in."
+            } else {
+                collection.document(eventId)
+                    .delete()
+                    .addOnSuccessListener {
+                        onDeleted()
+                    }
+                    .addOnFailureListener { error ->
+                        actionError = error.localizedMessage
+                            ?: "Failed to delete event."
+                    }
+            }
+        }
+    }
+
+    // Protect the Home screen from unsigned users
+    if (!isPreview && userId == null) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("Please log in to view your events.")
+
+                Spacer(Modifier.height(12.dp))
+
+                Button(onClick = onLogout) {
+                    Text("Go to Login")
+                }
+            }
+        }
+        return
     }
 
     val selectedEvent = events.find {
         it.id == selectedEventId
     }
 
-    // Show selected event details
+    // Event Details Screen
     if (selectedEvent != null) {
 
         EventDetailsScreen(
@@ -87,18 +250,19 @@ fun HomeScreen(
 
             onEdit = {
                 editingEventId = selectedEvent.id
+                formError = ""
             },
 
             onDelete = {
-                events.removeAll {
-                    it.id == selectedEvent.id
+                deleteEvent(selectedEvent.id) {
+                    selectedEventId = null
                 }
-                selectedEventId = null
             }
         )
 
     } else {
 
+        // Main Home Screen
         Scaffold(
             containerColor = PageBackground,
 
@@ -106,6 +270,7 @@ fun HomeScreen(
                 ExtendedFloatingActionButton(
                     onClick = {
                         showAddDialog = true
+                        formError = ""
                     },
                     containerColor = PingBlue,
                     contentColor = Color.White
@@ -134,7 +299,7 @@ fun HomeScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
 
-                // Header with Logout
+                // Header and Logout
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -149,9 +314,7 @@ fun HomeScreen(
                             color = PingBlue
                         )
 
-                        TextButton(
-                            onClick = onLogout
-                        ) {
+                        TextButton(onClick = onLogout) {
                             Text(
                                 text = "Logout",
                                 color = Color(0xFFD32F2F),
@@ -161,7 +324,7 @@ fun HomeScreen(
                     }
                 }
 
-                // Welcome banner
+                // Gradient welcome banner
                 item {
                     Box(
                         modifier = Modifier
@@ -177,7 +340,6 @@ fun HomeScreen(
                             )
                             .padding(24.dp)
                     ) {
-
                         Column {
 
                             Text(
@@ -187,9 +349,7 @@ fun HomeScreen(
                                 color = Color.White
                             )
 
-                            Spacer(
-                                modifier = Modifier.height(8.dp)
-                            )
+                            Spacer(Modifier.height(8.dp))
 
                             Text(
                                 text = "Keep all your important events in one place.",
@@ -202,11 +362,6 @@ fun HomeScreen(
 
                 // My Events heading
                 item {
-
-                    Spacer(
-                        modifier = Modifier.height(8.dp)
-                    )
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -222,24 +377,61 @@ fun HomeScreen(
 
                         Text(
                             text = "${events.size} Events",
-                            fontSize = 14.sp,
                             color = PingPurple
                         )
                     }
                 }
 
-                // Empty events screen
-                if (events.isEmpty()) {
+                // Loading state
+                if (isLoading) {
 
                     item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(32.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = PingBlue
+                            )
+                        }
+                    }
 
+                } else if (loadError != null) {
+
+                    item {
                         Card(
-                            modifier = Modifier.fillMaxWidth(),
-
                             colors = CardDefaults.cardColors(
                                 containerColor = Color.White
                             ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(20.dp)
+                            ) {
+                                Text(
+                                    text = "Unable to load events",
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.Bold
+                                )
 
+                                Spacer(Modifier.height(8.dp))
+
+                                Text(loadError.orEmpty())
+                            }
+                        }
+                    }
+
+                } else if (events.isEmpty()) {
+
+                    // No events
+                    item {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = Color.White
+                            ),
                             shape = RoundedCornerShape(18.dp)
                         ) {
 
@@ -247,7 +439,6 @@ fun HomeScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(32.dp),
-
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
 
@@ -257,9 +448,7 @@ fun HomeScreen(
                                     fontWeight = FontWeight.Bold
                                 )
 
-                                Spacer(
-                                    modifier = Modifier.height(8.dp)
-                                )
+                                Spacer(Modifier.height(8.dp))
 
                                 Text(
                                     text = "Tap Add Event to create your first reminder.",
@@ -271,11 +460,9 @@ fun HomeScreen(
 
                 } else {
 
-                    // Display events
+                    // Firestore events
                     items(
-                        items = events.sortedBy {
-                            it.eventTime
-                        },
+                        items = events.sortedBy { it.eventTime },
                         key = { it.id }
                     ) { event ->
 
@@ -287,9 +474,7 @@ fun HomeScreen(
                             },
 
                             onDelete = {
-                                events.removeAll {
-                                    it.id == event.id
-                                }
+                                pendingDeleteId = event.id
                             }
                         )
                     }
@@ -298,62 +483,182 @@ fun HomeScreen(
         }
     }
 
-    // Add Event Dialog
-    if (showAddDialog) {
-
-        EventFormDialog(
-            initialEvent = null,
-
-            onDismiss = {
-                showAddDialog = false
-            },
-
-            onSave = { title, notes, eventTime ->
-
-                events.add(
-                    PingMeEvent(
-                        id = nextEventId++,
-                        title = title,
-                        notes = notes,
-                        eventTime = eventTime
-                    )
-                )
-
-                showAddDialog = false
-            }
-        )
-    }
-
-    // Edit Event Dialog
+    // Add or Edit Event dialog
     val editingEvent = events.find {
         it.id == editingEventId
     }
 
-    if (editingEvent != null) {
+    if (showAddDialog || editingEvent != null) {
 
         EventFormDialog(
             initialEvent = editingEvent,
+            isSaving = isSaving,
+            saveError = formError,
 
             onDismiss = {
-                editingEventId = null
+                if (!isSaving) {
+                    closeEventForm()
+                }
             },
 
             onSave = { title, notes, eventTime ->
 
-                val index = events.indexOfFirst {
-                    it.id == editingEvent.id
+                if (!isSaving) {
+
+                    isSaving = true
+                    formError = ""
+
+                    if (isPreview) {
+
+                        if (editingEvent == null) {
+                            events.add(
+                                PingMeEvent(
+                                    id = "preview-${System.nanoTime()}",
+                                    title = title,
+                                    notes = notes,
+                                    eventTime = eventTime
+                                )
+                            )
+                        } else {
+                            val index = events.indexOfFirst {
+                                it.id == editingEvent.id
+                            }
+
+                            if (index >= 0) {
+                                events[index] = editingEvent.copy(
+                                    title = title,
+                                    notes = notes,
+                                    eventTime = eventTime
+                                )
+                            }
+                        }
+
+                        isSaving = false
+                        closeEventForm()
+
+                    } else {
+
+                        val collection = eventsCollection
+
+                        if (collection == null) {
+                            isSaving = false
+                            formError = "Please log in again."
+
+                        } else {
+
+                            val data = mapOf<String, Any>(
+                                "title" to title,
+                                "notes" to notes,
+                                "eventTime" to eventTime,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+
+                            if (editingEvent == null) {
+
+                                // CREATE EVENT
+                                val newData = data + mapOf(
+                                    "createdAt" to FieldValue.serverTimestamp()
+                                )
+
+                                collection.add(newData)
+                                    .addOnSuccessListener {
+                                        isSaving = false
+                                        closeEventForm()
+                                    }
+                                    .addOnFailureListener { error ->
+                                        isSaving = false
+                                        formError = error.localizedMessage
+                                            ?: "Failed to save event."
+                                    }
+
+                            } else {
+
+                                // UPDATE EVENT
+                                collection.document(editingEvent.id)
+                                    .update(data)
+                                    .addOnSuccessListener {
+                                        isSaving = false
+                                        closeEventForm()
+                                    }
+                                    .addOnFailureListener { error ->
+                                        isSaving = false
+                                        formError = error.localizedMessage
+                                            ?: "Failed to update event."
+                                    }
+                            }
+                        }
+                    }
                 }
+            }
+        )
+    }
 
-                if (index != -1) {
+    // Confirm deletion from Home screen
+    if (pendingDeleteId != null) {
 
-                    events[index] = editingEvent.copy(
-                        title = title,
-                        notes = notes,
-                        eventTime = eventTime
+        val eventId = pendingDeleteId!!
+
+        AlertDialog(
+            onDismissRequest = {
+                pendingDeleteId = null
+            },
+            title = {
+                Text("Delete Event?")
+            },
+            text = {
+                Text("Are you sure you want to delete this event?")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteId = null
+
+                        deleteEvent(eventId) {
+                            if (selectedEventId == eventId) {
+                                selectedEventId = null
+                            }
+                        }
+                    }
+                ) {
+                    Text(
+                        text = "Delete",
+                        color = Color.Red
                     )
                 }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteId = null
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 
-                editingEventId = null
+    // Show Firestore operation errors
+    if (actionError != null) {
+
+        AlertDialog(
+            onDismissRequest = {
+                actionError = null
+            },
+            title = {
+                Text("Something went wrong")
+            },
+            text = {
+                Text(actionError.orEmpty())
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        actionError = null
+                    }
+                ) {
+                    Text("OK")
+                }
             }
         )
     }
@@ -370,16 +675,11 @@ private fun EventCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable {
-                onOpen()
-            },
-
+            .clickable { onOpen() },
         shape = RoundedCornerShape(16.dp),
-
         colors = CardDefaults.cardColors(
             containerColor = Color.White
         ),
-
         elevation = CardDefaults.cardElevation(
             defaultElevation = 3.dp
         )
@@ -396,9 +696,7 @@ private fun EventCard(
                 color = PingBlue
             )
 
-            Spacer(
-                modifier = Modifier.height(8.dp)
-            )
+            Spacer(Modifier.height(8.dp))
 
             Text(
                 text = formatEventTime(event.eventTime),
@@ -408,9 +706,7 @@ private fun EventCard(
 
             if (event.notes.isNotBlank()) {
 
-                Spacer(
-                    modifier = Modifier.height(8.dp)
-                )
+                Spacer(Modifier.height(8.dp))
 
                 Text(
                     text = event.notes,
@@ -420,9 +716,7 @@ private fun EventCard(
                 )
             }
 
-            Spacer(
-                modifier = Modifier.height(10.dp)
-            )
+            Spacer(Modifier.height(10.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -436,9 +730,7 @@ private fun EventCard(
                     color = Color.Gray
                 )
 
-                TextButton(
-                    onClick = onDelete
-                ) {
+                TextButton(onClick = onDelete) {
                     Text(
                         text = "Delete",
                         color = Color(0xFFD32F2F)
@@ -449,10 +741,12 @@ private fun EventCard(
     }
 }
 
-// Add/Edit Event Form
+// Shared Add/Edit Event Form
 @Composable
 private fun EventFormDialog(
     initialEvent: PingMeEvent?,
+    isSaving: Boolean,
+    saveError: String,
     onDismiss: () -> Unit,
     onSave: (String, String, Long) -> Unit
 ) {
@@ -460,15 +754,11 @@ private fun EventFormDialog(
     val context = LocalContext.current
 
     var title by remember(initialEvent?.id) {
-        mutableStateOf(
-            initialEvent?.title.orEmpty()
-        )
+        mutableStateOf(initialEvent?.title.orEmpty())
     }
 
     var notes by remember(initialEvent?.id) {
-        mutableStateOf(
-            initialEvent?.notes.orEmpty()
-        )
+        mutableStateOf(initialEvent?.notes.orEmpty())
     }
 
     var errorMessage by remember(initialEvent?.id) {
@@ -504,50 +794,41 @@ private fun EventFormDialog(
         },
 
         text = {
-
             Column(
                 modifier = Modifier.verticalScroll(
                     rememberScrollState()
                 ),
-
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
 
-                // Event title
                 OutlinedTextField(
                     value = title,
-
                     onValueChange = {
                         title = it
                         errorMessage = ""
                     },
-
                     label = {
                         Text("Event Title")
                     },
-
                     placeholder = {
                         Text("Example: Assignment deadline")
                     },
-
                     singleLine = true,
+                    enabled = !isSaving,
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // Notes
                 OutlinedTextField(
                     value = notes,
-
                     onValueChange = {
                         notes = it
                     },
-
                     label = {
                         Text("Notes (Optional)")
                     },
-
                     minLines = 2,
                     maxLines = 3,
+                    enabled = !isSaving,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -565,8 +846,10 @@ private fun EventFormDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
 
-                    // Date Picker
+                    // Choose Date
                     OutlinedButton(
+                        enabled = !isSaving,
+                        modifier = Modifier.weight(1f),
                         onClick = {
 
                             val calendar = Calendar.getInstance().apply {
@@ -575,82 +858,72 @@ private fun EventFormDialog(
 
                             DatePickerDialog(
                                 context,
-
                                 { _, year, month, day ->
 
-                                    val updated =
-                                        Calendar.getInstance().apply {
-                                            timeInMillis = selectedTime
-                                            set(year, month, day)
-                                        }
+                                    val updated = Calendar.getInstance().apply {
+                                        timeInMillis = selectedTime
+                                        set(year, month, day)
+                                    }
 
-                                    selectedTime =
-                                        updated.timeInMillis
-
+                                    selectedTime = updated.timeInMillis
                                     errorMessage = ""
                                 },
-
                                 calendar.get(Calendar.YEAR),
                                 calendar.get(Calendar.MONTH),
                                 calendar.get(Calendar.DAY_OF_MONTH)
                             ).show()
                         }
                     ) {
-                        Text("Choose Date")
+                        Text("Date")
                     }
 
-                    // Time Picker
+                    // Choose Time
                     OutlinedButton(
+                        enabled = !isSaving,
+                        modifier = Modifier.weight(1f),
                         onClick = {
 
-                            val calendar =
-                                Calendar.getInstance().apply {
-                                    timeInMillis = selectedTime
-                                }
+                            val calendar = Calendar.getInstance().apply {
+                                timeInMillis = selectedTime
+                            }
 
                             TimePickerDialog(
                                 context,
-
                                 { _, hour, minute ->
 
-                                    val updated =
-                                        Calendar.getInstance().apply {
-                                            timeInMillis = selectedTime
+                                    val updated = Calendar.getInstance().apply {
+                                        timeInMillis = selectedTime
 
-                                            set(
-                                                Calendar.HOUR_OF_DAY,
-                                                hour
-                                            )
+                                        set(Calendar.HOUR_OF_DAY, hour)
+                                        set(Calendar.MINUTE, minute)
+                                        set(Calendar.SECOND, 0)
+                                        set(Calendar.MILLISECOND, 0)
+                                    }
 
-                                            set(
-                                                Calendar.MINUTE,
-                                                minute
-                                            )
-
-                                            set(Calendar.SECOND, 0)
-                                            set(Calendar.MILLISECOND, 0)
-                                        }
-
-                                    selectedTime =
-                                        updated.timeInMillis
-
+                                    selectedTime = updated.timeInMillis
                                     errorMessage = ""
                                 },
-
                                 calendar.get(Calendar.HOUR_OF_DAY),
                                 calendar.get(Calendar.MINUTE),
                                 DateFormat.is24HourFormat(context)
                             ).show()
                         }
                     ) {
-                        Text("Choose Time")
+                        Text("Time")
                     }
                 }
 
                 if (errorMessage.isNotEmpty()) {
-
                     Text(
                         text = errorMessage,
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 13.sp
+                    )
+                }
+
+                if (saveError.isNotEmpty()) {
+                    Text(
+                        text = saveError,
                         color = MaterialTheme.colorScheme.error,
                         fontSize = 13.sp
                     )
@@ -659,15 +932,12 @@ private fun EventFormDialog(
         },
 
         confirmButton = {
-
             TextButton(
+                enabled = !isSaving,
                 onClick = {
-
                     when {
-
                         title.isBlank() -> {
-                            errorMessage =
-                                "Please enter an event title."
+                            errorMessage = "Please enter an event title."
                         }
 
                         selectedTime <= System.currentTimeMillis() -> {
@@ -686,20 +956,23 @@ private fun EventFormDialog(
                 }
             ) {
 
-                Text(
-                    text = if (isEditing) {
-                        "Update"
-                    } else {
-                        "Save"
-                    },
-                    color = PingBlue
-                )
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text(
+                        text = if (isEditing) "Update" else "Save",
+                        color = PingBlue
+                    )
+                }
             }
         },
 
         dismissButton = {
-
             TextButton(
+                enabled = !isSaving,
                 onClick = onDismiss
             ) {
                 Text("Cancel")
@@ -708,18 +981,17 @@ private fun EventFormDialog(
     )
 }
 
-// Format date and time
+// Format Event Date & Time
 private fun formatEventTime(
     timeMillis: Long
 ): String {
-
     return SimpleDateFormat(
         "EEE, dd MMM yyyy • hh:mm a",
         Locale.getDefault()
     ).format(Date(timeMillis))
 }
 
-// Jetpack Compose Preview
+// Jetpack Compose Preview (does not access Firebase)
 @Preview(
     name = "PingMe Home Screen",
     showBackground = true,
@@ -727,7 +999,6 @@ private fun formatEventTime(
 )
 @Composable
 fun HomeScreenPreview() {
-
     PingMeTheme {
         HomeScreen()
     }
